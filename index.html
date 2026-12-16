@@ -1,5 +1,10 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5bff">
 <title>Bodegas PEIM 3D</title>
-<meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
@@ -286,6 +291,8 @@ header{min-height:var(--hdr);flex:none;display:flex;align-items:center;gap:12px;
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
+</head>
+<body>
 
 <div class="app macro" id="app">
   <header>
@@ -381,6 +388,40 @@ header{min-height:var(--hdr);flex:none;display:flex;align-items:center;gap:12px;
   </aside>
 </div>
 
+<script>
+/* PUENTE: en GitHub Pages no existe google.script.run; aquí lo imitamos llamando al Apps Script publicado (Api.gs → doPost). */
+window.PEIM_API = 'https://script.google.com/macros/s/AKfycbxiEdsJHdSGp0ZHLyu5Sm4HsF-vGAYUVeNvvSLNeI838iwX4mAt1nACHDArAB8T_kfLVQ/exec';
+(function(){
+  function aviso(t){ var d = document.getElementById('apiAviso');
+    if (!d){ d = document.createElement('div'); d.id = 'apiAviso';
+      d.style.cssText = 'position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:99999;max-width:min(560px,calc(100% - 32px));background:#fff5f5;color:#9b1c1c;border:1px solid #f3b4b4;border-radius:10px;padding:9px 13px;font:13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.15)';
+      document.body.appendChild(d); }
+    d.textContent = t; }
+  function quitarAviso(){ var d = document.getElementById('apiAviso'); if (d) d.remove(); }
+  function llamar(fn, args){
+    return fetch(window.PEIM_API, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }), redirect:'follow' })
+      .then(function(r){ return r.text(); })
+      .then(function(t){ var j;
+        try { j = JSON.parse(t); } catch (e) {
+          if (/doPost/i.test(t)) throw new Error('El Apps Script no tiene Api.gs en la versión publicada: Implementar → Gestionar implementaciones → ✏️ → Nueva versión.');
+          if (/accounts\.google|ServiceLogin|<html/i.test(t)) throw new Error('El Apps Script pide iniciar sesión: en la implementación, "Quién tiene acceso" debe ser "Cualquier persona".');
+          throw new Error('Respuesta no válida del Apps Script.'); }
+        if (j.error) throw new Error(j.error);
+        quitarAviso(); return j.data; })
+      .catch(function(e){ var m = String(e && e.message || e);
+        if (/Failed to fetch|NetworkError|Load failed/i.test(m)) m = 'No pude conectar con el Apps Script (acceso / CORS). Revisa que la implementación tenga acceso "Cualquier persona" y que el enlace /exec sea el correcto.';
+        if (fn === 'getData') aviso('Sin conexión con PEIM: ' + m); throw new Error(m); });
+  }
+  function runner(ok, fail){
+    return new Proxy({}, { get: function(_, k){
+      if (k === 'withSuccessHandler') return function(f){ return runner(f, fail); };
+      if (k === 'withFailureHandler') return function(f){ return runner(ok, f); };
+      return function(){ llamar(k, Array.prototype.slice.call(arguments)).then(function(d){ ok && ok(d); }, function(e){ fail && fail(e); }); };
+    } });
+  }
+  window.google = { script: { run: runner(null, null) } };
+})();
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <script>
@@ -2349,3 +2390,6 @@ else { setLive('demo', 'Demo · datos simulados'); const h7 = new Date(); h7.set
     proveedores: ['FERREGARCIA','Daxy','Jose hoyos','Wilder','Induasis','Hilo'], solicitudes: demoSol, produccion: demoProduccion(),
     bitacora: [{ Fecha: h7.toISOString(), Agente:'Carlos · Jefe de bodega', Evento:'Reporte diario enviado', Detalle:'tu correo · Inventario de hoy' }] }); stamp(); setTimeout(demoTick, 1500); setTimeout(demoRecepciones, 5000); }
 </script>
+
+</body>
+</html>
