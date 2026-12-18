@@ -57,7 +57,8 @@ header{min-height:var(--hdr);flex:none;display:flex;align-items:center;gap:12px;
 .recbtns button:disabled{opacity:.55;cursor:default}
 .recotra{display:flex;gap:5px;margin-top:6px} .recotra input{flex:1;min-width:0;border:1px solid var(--line);border-radius:7px;padding:5px 7px;font:inherit;font-size:13px}
 .recpin{position:absolute;left:0;top:0;pointer-events:auto;z-index:1900;border:0;border-radius:14px;background:#0f9d58;color:#fff;font:inherit;font-size:11px;font-weight:800;padding:3px 8px;box-shadow:0 4px 12px rgba(17,40,90,.25);cursor:pointer;animation:recl 1.6s ease-in-out infinite}
-.recpin.unidad{background:#7b3fe4}
+.recpin.unidad{background:#7b3fe4} .recpin.prox{background:#1f5bff}
+.recpop.prox{border-color:#1f5bff} .recpop.prox::after{border-color:#1f5bff} .recpop.prox h5{color:#1f5bff}
 @keyframes recl{50%{box-shadow:0 0 0 7px rgba(15,157,88,.18),0 4px 12px rgba(17,40,90,.25)}}
 @media (max-width:760px){.recpop{width:200px;font-size:11.5px;padding:7px 9px 8px}.recpop .q{font-size:13.5px}}
 .tag{position:absolute;left:0;top:0;background:var(--surface);border-radius:7px;padding:3px 6px 4px;box-shadow:0 4px 12px rgba(17,40,90,.14);min-width:86px;font-size:9.5px;pointer-events:auto;cursor:pointer;outline:2px solid transparent}
@@ -296,7 +297,7 @@ header{min-height:var(--hdr);flex:none;display:flex;align-items:center;gap:12px;
 
 <div class="app macro" id="app">
   <header>
-    <div class="logo"><i></i>Bodegas PEIM <small class="ver">v40</small></div>
+    <div class="logo"><i></i>Bodegas PEIM <small class="ver">v42</small></div>
     <div class="seg tabs" id="tabs" role="tablist" aria-label="Bodegas"></div>
     <div class="spacer"></div>
     <div class="seg views" role="group" aria-label="Vista">
@@ -1131,7 +1132,8 @@ const AYUDA = {
     tips: ['Cada bodega tiene su propio equipo con los mismos nombres: lo que te digo es solo de la bodega en la que estás.',
            'El equipo: Laura (compras), Andrés (movimientos), Sofía (datos y documentos), Miguel (conteos) y Pedro (producción).'] },
   laura: { quien: 'Soy la de compras. Te digo qué pedir, a quién, y reviso lo que pide el área de compras contra el inventario.',
-    ops: [['Recepciones por confirmar', 'Lo que compras marcó como entregado (fecha y cantidad que llega): ya entró al inventario y me dices si de verdad lo recibiste.'],
+    ops: [['Próximos abastecimientos', 'Lo que compras ya programó con fecha de entrega (aunque todavía no tenga la cantidad), agrupado por día.'],
+          ['Recepciones por confirmar', 'Lo que compras marcó como entregado (fecha y cantidad que llega): ya entró al inventario y me dices si de verdad lo recibiste.'],
           ['¿Qué ha entrado?', 'Las últimas entradas de mercancía, con su documento.'],
           ['Cruce de hoy', 'Lo que había que pedir hoy frente a lo que compras ya pidió.'],
           ['Falta por pedir', 'Lo que necesita pedido y nadie ha solicitado todavía.'],
@@ -1245,7 +1247,7 @@ function refreshAgentBadges(){
   AGENTES.forEach(a => {
     let u = false; try { u = urgente(a); } catch (e) {}
     if (a.tag) a.tag.querySelector('.bang').hidden = !u;
-    const nE = a.id === 'laura' ? ENTRADAS_NUEVAS.filter(e => e.bodega === current).length + recAqui().length : 0;
+    const nE = a.id === 'laura' ? ENTRADAS_NUEVAS.filter(e => e.bodega === current).length + popsAqui().length : 0;
     if (a.rb){ const dt = a.rb.querySelector('.dot'); dt.hidden = !u && !nE; dt.textContent = nE ? '+' + Math.min(9, nE) : '!'; a.rb.querySelector('span').textContent = a.nombre[0]; a.rb.querySelector('.rtip').textContent = a.nombre + ' · ' + a.rol; a.rb.classList.toggle('on', chatAgent === a); }
     // aviso tipo chat cuando un agente pasa a tener algo urgente (no la primera vez que carga)
     const k = current + '|' + a.id;
@@ -1697,10 +1699,13 @@ GUION.laura.saludo = function(){
   if (c.falta.length) t += ' Los más urgentes: ' + c.falta.slice(0, 3).map(x => linkM(x.m)).join(', ') + '.';
   if (c.pendientes.length) t += ` Hay <b>${c.pendientes.length} solicitudes</b> esperando entrega.`;
   if (!SOLICITUDES.length) t += ' Todavía no hay registros en "solicitudes de insumos".';
+  { const P = proxAqui(), hoy = new Date().toDateString(), nHoy = P.filter(p => new Date(p.fecha).toDateString() === hoy).length;
+    if (P.length) t += ` Hay <b>${P.length} abastecimiento${P.length === 1 ? '' : 's'} programado${P.length === 1 ? '' : 's'}</b>` + (nHoy ? `, <b>${nHoy} para hoy</b>` : '') + ': pregúntame por "Próximos abastecimientos".'; }
   return t;
 };
 GUION.laura.opciones = {
   'Recepciones por confirmar'(){ return recTextoLaura(); },
+  'Próximos abastecimientos'(){ return proxTextoLaura(); },
   'Auditoría de compras'(reply){
     server('auditoriaCompras', [current], j => {
       const r = typeof j === 'string' ? JSON.parse(j) : j;
@@ -2247,10 +2252,48 @@ function demoProduccion(){
    en PEIM.osu y aquí sale un aviso sobre el rack: "¿Recibiste esta materia prima?"
    ===================================================================== */
 var RECEP = [];                       // recepciones esperando respuesta de bodega
+var PROXIMOS = [];                    // compras con fecha de entrega pero sin cantidad todavía: abastecimientos que vienen
+// a qué bodega va: la del producto en PEIM o, si no cruza, el "Área solicitante" de compras
+function proxBodega(p){
+  const m = p.idProducto ? prodPorId(p.idProducto) : null; if (m) return m.bodega;
+  const a = norm(p.bodega || p.area || ''), clave = [[/sala/, 'sala'], [/colch/, 'colch'], [/espum/, 'espum'], [/base|cabecer/, 'base']].find(([r]) => r.test(a));
+  return clave ? (BODEGAS.find(b => norm(b).indexOf(clave[1]) >= 0) || p.area) : p.area;
+}
+function proxAqui(){ return (PROXIMOS || []).filter(p => claveBodega(proxBodega(p) || '') === claveBodega(current)); }
+function proxTextoLaura(){
+  const L = proxAqui().slice().sort((a, b) => a.fecha < b.fecha ? -1 : 1), hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  if (!L.length) return `No hay abastecimientos programados para ${esc(current)}.<br><small>Cuando compras ponga la "Fecha de entrega compras" (aunque todavía no sepa la cantidad), te lo muestro aquí.</small>`;
+  const dias = f => Math.round((new Date(f).setHours(0, 0, 0, 0) - hoy) / 864e5);
+  const cuando = d => d < 0 ? `<b style="color:var(--crit)">atrasado ${-d} día${d === -1 ? '' : 's'}</b>` : d === 0 ? '<b style="color:var(--ok)">hoy</b>' : d === 1 ? '<b>mañana</b>' : `en ${d} días`;
+  const grupos = new Map(); L.forEach(p => { const k = p.fecha.slice(0, 10); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(p); });
+  let t = `<b>Próximos abastecimientos de ${esc(current)}</b> (compras ya tiene fecha de entrega; la cantidad la confirmamos cuando llegue):`;
+  for (const [, g] of grupos){
+    const d = dias(g[0].fecha);
+    t += `<div style="margin-top:8px"><b>${fechaTxt(new Date(g[0].fecha))}</b> · ${cuando(d)}</div>` + lista(g.map(p => { const m = p.idProducto ? prodPorId(p.idProducto) : null;
+      return `${m ? linkM(m) : '<b>' + esc(p.compra || p.nombre) + '</b>'}${p.cantPedida ? ` · pedido ${fmt(p.cantPedida)} ${esc(p.unidad)}` : ''}${p.proveedor ? ' · ' + esc(p.proveedor) : ''}` +
+        (m ? ` <small>(hoy hay ${fmt(m.stock)} ${esc(m.unidad)})</small>` : '') +
+        (dias(p.fecha) <= 0 ? `<div class="recbtns"><button type="button" class="si" data-rec="p:${esc(p.id)}" data-acc="si">✓ Sí, ya llegó</button><button type="button" data-rec="p:${esc(p.id)}" data-acc="espera">Todavía no</button></div>` : ''); }));
+  }
+  const atr = L.filter(p => dias(p.fecha) < 0).length;
+  if (atr) t += `<small>${atr} con la fecha ya pasada y sin "Cantidad que llega": pregúntale a compras si ya llegaron.</small>`;
+  return t;
+}
 const recVistas = new Set(); let recAbierta = null; const recCerradas = new Set(), recEls = new Map();
 const recProd = r => r.idProducto ? prodPorId(r.idProducto) : null;
 const recBodega = r => { const m = recProd(r); return m ? m.bodega : r.bodega; };
 function recAqui(){ return (RECEP || []).filter(r => claveBodega(recBodega(r) || '') === claveBodega(current)); }
+/* abastecimientos programados (solo fecha) que ya son de hoy o están atrasados: se preguntan en el rack "¿ya llegó?" */
+const proxEspera = {};   // "Todavía no": no vuelvo a preguntar en 2 horas
+function proxEsperando(id){ let t = proxEspera[id]; if (!t) try { t = +localStorage.getItem('proxno_' + id) || 0; } catch (e) {} return t && Date.now() - t < 2 * 3600e3; }
+function proxItems(){
+  const fin = new Date(); fin.setHours(23, 59, 59, 999);
+  return (PROXIMOS || []).filter(p => new Date(p.fecha) <= fin).map(p => ({ id:'p:' + p.id, idCompra:p.id, estado:'Por llegar', fecha:p.fecha,
+    idProducto:p.idProducto, nombre:p.nombre, cantidad:p.cantSug, unidad:p.unidadInv || p.unidad, bodega:proxBodega(p), compra:p.compra,
+    cantCompra:p.cantPedida, undCompra:p.unidad, proveedor:p.proveedor }));
+}
+function popsAqui(){ return recAqui().concat(proxItems().filter(r => !proxEsperando(r.idCompra) && claveBodega(r.bodega || '') === claveBodega(current))); }
+function recItem(id){ return (RECEP || []).find(x => x.id === id) || proxItems().find(x => x.id === id); }
+function diasDe(f){ const h = new Date(); h.setHours(0, 0, 0, 0); return Math.round((new Date(f).setHours(0, 0, 0, 0) - h) / 864e5); }
 function recBay(r){ const m = recProd(r); return m ? bays.find(b => b.m && b.m.id === m.id && bayVisible(b)) : null; }
 function recCantTxt(r){
   if (r.estado === 'Revisar unidad') return `${fmt(r.cantCompra)} ${esc(r.undCompra)} <small>según compras · aquí se cuenta en ${esc(r.unidad)}</small>`;
@@ -2262,8 +2305,15 @@ function recibirRecepciones(lista){
   for (const [id, el] of recEls) if (!lista.some(r => r.id === id)){ el.pop.remove(); el.pin.remove(); recEls.delete(id); }
   refreshAgentBadges();
   const aqui = nuevas.filter(r => claveBodega(recBodega(r) || '') === claveBodega(current));
-  if (!aqui.length || chatAgent) return;
+  const prox = popsAqui().filter(r => r.estado === 'Por llegar' && !recVistas.has(r.id)); prox.forEach(r => recVistas.add(r.id));
+  if ((!aqui.length && !prox.length) || chatAgent) return;
   const laura = AGENTES.find(a => a.id === 'laura'); if (!laura || !laura.rb) return;
+  if (!aqui.length){
+    const b = prox.map(recBay).find(Boolean); if (b && !recAbierta) recAbierta = prox.find(r => recBay(r) === b).id;
+    avisoPrioridad = Date.now() + 12000;
+    return avisoAgente(laura, `🚚 Hoy tienes ${prox.length} abastecimiento${prox.length === 1 ? '' : 's'} programado${prox.length === 1 ? '' : 's'} por compras. ` +
+      (b ? `Te pregunto en cada rack si ya llegó (empieza por el ${b.code}).` : 'Ábreme y te pregunto si ya llegaron.'), 12);
+  }
   const r = aqui[0], b = recBay(r), m = recProd(r);
   if (b && !recAbierta) recAbierta = r.id;
   avisoPrioridad = Date.now() + 12000;
@@ -2271,10 +2321,20 @@ function recibirRecepciones(lista){
     (b ? `. ¿Las recibiste? Te dejé el aviso en el rack ${b.code}.` : '. ¿La recibiste? Ábreme y te muestro.'), 12);
 }
 function pollRecepciones(){
-  server('recepcionesPendientes', [], j => { try { recibirRecepciones(typeof j === 'string' ? JSON.parse(j) : j); } catch (e) { console.error(e); } setTimeout(pollRecepciones, 30000); },
+  server('recepcionesPendientes', [], j => { try { const r = typeof j === 'string' ? JSON.parse(j) : j; if (!Array.isArray(r)) PROXIMOS = r.proximos || []; recibirRecepciones(Array.isArray(r) ? r : (r.pendientes || [])); } catch (e) { console.error(e); } setTimeout(pollRecepciones, 30000); },
     e => { console.warn(e); setTimeout(pollRecepciones, 60000); });
 }
 function recPopHTML(r){
+  if (r.estado === 'Por llegar'){
+    const m = recProd(r), d = diasDe(r.fecha);
+    return `<button type="button" class="x" data-rec-cerrar="${esc(r.id)}" aria-label="Cerrar">×</button>` +
+      `<h5>🚚 ${d < 0 ? 'Debía llegar hace ' + (-d) + ' día' + (d === -1 ? '' : 's') : 'Abastecimiento de hoy'}: ¿ya llegó?</h5><b>${esc(m ? m.nombre : r.compra)}</b>` +
+      `<small>Compras lo programó para el ${fechaTxt(new Date(r.fecha))}${r.proveedor ? ' · ' + esc(r.proveedor) : ''}${r.cantCompra ? ' · pedido ' + fmt(r.cantCompra) + ' ' + esc(r.undCompra) : ''}</small>` +
+      `<div class="recbtns"><button type="button" class="si" data-rec="${esc(r.id)}" data-acc="si">✓ Sí, ya llegó</button>` +
+      `<button type="button" data-rec="${esc(r.id)}" data-acc="espera">Todavía no</button></div>` +
+      `<div class="recotra" hidden><input type="number" min="0" step="any" inputmode="decimal" placeholder="¿Cuánto llegó? (${esc(r.unidad)})" value="${r.cantidad === '' || r.cantidad == null ? '' : esc(r.cantidad)}"><button type="button" data-rec="${esc(r.id)}" data-acc="guardar">Guardar</button></div>` +
+      `<small class="recund">Escribe la cantidad que llegó en ${esc(r.unidad)}${m ? '' : ' (no está en PEIM: solo queda anotado)'}.</small>`;
+  }
   const m = recProd(r), unidad = r.estado === 'Revisar unidad';
   return `<button type="button" class="x" data-rec-cerrar="${esc(r.id)}" aria-label="Cerrar">×</button>` +
     `<h5>📦 ¿Recibiste esta materia prima?</h5><b>${esc(m ? m.nombre : r.nombre)}</b><div class="q">${recCantTxt(r)}</div>` +
@@ -2286,7 +2346,7 @@ function recPopHTML(r){
     `<div class="recotra" hidden><input type="number" min="0" step="any" inputmode="decimal" placeholder="Cantidad en ${esc(r.unidad)}"><button type="button" data-rec="${esc(r.id)}" data-acc="guardar">Guardar</button></div>`;
 }
 function updateRecPops(cam, w, h){
-  const aqui = recAqui(), ids = new Set(aqui.map(r => r.id));
+  const aqui = popsAqui(), ids = new Set(aqui.map(r => r.id));
   for (const [id, el] of recEls) if (!ids.has(id)){ el.pop.hidden = el.pin.hidden = true; }
   if (!aqui.length) return;
   if (recAbierta && !ids.has(recAbierta)) recAbierta = null;
@@ -2294,8 +2354,8 @@ function updateRecPops(cam, w, h){
     const b = recBay(r); let el = recEls.get(r.id);
     if (!el){
       el = { pop: document.createElement('div'), pin: document.createElement('button') };
-      el.pop.className = 'recpop' + (r.estado === 'Revisar unidad' ? ' unidad' : ''); el.pop.innerHTML = recPopHTML(r); el.pop.hidden = true;
-      el.pin.type = 'button'; el.pin.className = 'recpin' + (r.estado === 'Revisar unidad' ? ' unidad' : ''); el.pin.textContent = '📦 ¿La recibiste?'; el.pin.hidden = true;
+      el.pop.className = 'recpop' + (r.estado === 'Revisar unidad' ? ' unidad' : r.estado === 'Por llegar' ? ' prox' : ''); el.pop.innerHTML = recPopHTML(r); el.pop.hidden = true;
+      el.pin.type = 'button'; el.pin.className = 'recpin' + (r.estado === 'Revisar unidad' ? ' unidad' : r.estado === 'Por llegar' ? ' prox' : ''); el.pin.textContent = r.estado === 'Por llegar' ? '🚚 ¿Ya llegó?' : '📦 ¿La recibiste?'; el.pin.hidden = true;
       el.pin.addEventListener('click', () => { recAbierta = r.id; recCerradas.delete(r.id); });
       labelsEl.appendChild(el.pop); labelsEl.appendChild(el.pin); recEls.set(r.id, el);
     }
@@ -2309,30 +2369,43 @@ function updateRecPops(cam, w, h){
       const px = (tmp.x + 1) / 2 * w, py = (-tmp.y + 1) / 2 * h;
       if (abierto){   // que el aviso quepa completo dentro de la vista (en celular deja libre la barra de agentes)
         const pw = el.pop.offsetWidth, ph = el.pop.offsetHeight, der = w < 760 ? 58 : 8;
-        const x = Math.max(pw / 2 + 8, Math.min(px, w - pw / 2 - der)), y = Math.max(ph + 8, py - 34);
+        const x = Math.max(pw / 2 + 8, Math.min(px, w - pw / 2 - der)), y = Math.max(ph + (w < 760 ? 8 : 74), py - 34);   // en escritorio, por debajo de las tarjetas de arriba
         el.pop.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
       } else el.pin.style.transform = `translate(${px}px, ${py}px) translate(-50%, -100%) translateY(-30px)`; }
   }
 }
 function recConfirmar(id, acc, cant, alTerminar){
-  const r = RECEP.find(x => x.id === id); if (!r) return;
+  const r = recItem(id); if (!r) return;
   const ok = msg => {
-    RECEP = RECEP.filter(x => x.id !== id); const el = recEls.get(id); if (el){ el.pop.remove(); el.pin.remove(); recEls.delete(id); }
+    RECEP = RECEP.filter(x => x.id !== id); if (r.estado === 'Por llegar') PROXIMOS = PROXIMOS.filter(p => p.id !== r.idCompra); const el = recEls.get(id); if (el){ el.pop.remove(); el.pin.remove(); recEls.delete(id); }
     if (recAbierta === id) recAbierta = null; refreshAgentBadges();
     const laura = AGENTES.find(a => a.id === 'laura'); if (laura && laura.rb){ avisoPrioridad = Date.now() + 6000; avisoAgente(laura, msg, 6); }
     if (alTerminar) alTerminar(msg);
     if (typeof google !== 'undefined' && google.script && google.script.run) setTimeout(() => google.script.run.withSuccessHandler(j => applyData(typeof j === 'string' ? JSON.parse(j) : j)).withFailureHandler(() => {}).getData(), 400);
   };
   if (typeof google === 'undefined' || !google.script || !google.script.run) return recDemo(r, acc, cant, ok);
-  server('confirmarRecepcion', [id, acc, cant], ok, e => { recBotones(id, false); if (alTerminar) alTerminar(esc(e)); else alert(e); });
+  server('confirmarRecepcion', r.estado === 'Por llegar' ? [r.idCompra, 'llego', cant] : [id, acc, cant], ok, e => { recBotones(id, false); if (alTerminar) alTerminar(esc(e)); else alert(e); });
 }
 function recBotones(id, off){ const el = recEls.get(id); if (el) el.pop.querySelectorAll('button[data-rec]').forEach(b => b.disabled = off); }
 document.addEventListener('click', e => {
   const x = e.target.closest('[data-rec-cerrar]'); if (x){ recCerradas.add(x.dataset.recCerrar); recAbierta = null; return; }
   const b = e.target.closest('button[data-rec]'); if (!b) return;
   const id = b.dataset.rec, acc = b.dataset.acc, enChat = !!b.closest('#chMsgs'), pop = b.closest('.recpop');
-  const r = RECEP.find(q => q.id === id); if (!r) return;
+  const r = recItem(id); if (!r) return;
   const respuesta = enChat ? (t => say(t)) : null;
+  if (r.estado === 'Por llegar'){
+    if (acc === 'espera'){ proxEspera[r.idCompra] = Date.now(); try { localStorage.setItem('proxno_' + r.idCompra, String(Date.now())); } catch (e) {}
+      if (recAbierta === id) recAbierta = null; refreshAgentBadges(); if (enChat) say('Listo, te vuelvo a preguntar en 2 horas.'); return; }
+    if (acc === 'si'){
+      if (pop){ const o = pop.querySelector('.recotra'); o.hidden = false; b.hidden = true; const i = o.querySelector('input'); i.focus(); i.select(); return; }
+      const v = prompt(`¿Cuánto llegó de ${(recProd(r) || {}).nombre || r.compra}? (en ${r.unidad})`, r.cantidad || ''); if (v === null) return;
+      const q = Number(String(v).replace(',', '.')); if (!(q > 0)) return say('Esa cantidad no es válida.');
+      return recConfirmar(id, 'llego', q, respuesta);
+    }
+    if (acc === 'guardar'){ const i = pop.querySelector('input'), q = Number(String(i.value).replace(',', '.')); if (!(q > 0)){ i.focus(); return; }
+      recBotones(id, true); return recConfirmar(id, 'llego', q, respuesta); }
+    return;
+  }
   if (acc === 'otra'){
     if (pop){ const o = pop.querySelector('.recotra'); o.hidden = false; o.querySelector('input').focus(); return; }
     const v = prompt(`¿Cuánto llegó de ${(recProd(r) || r).nombre || r.compra}? (en ${r.unidad})`, r.cantidad || ''); if (v === null) return;
@@ -2359,6 +2432,7 @@ function recTextoLaura(){
 }
 // DEMO: dos entregas de compras en Salas para ver cómo funciona
 function recDemo(r, acc, cant, ok){
+  if (r.estado === 'Por llegar'){ const row = DEMO.find(d => d.IDproducto === r.idProducto); setTimeout(() => { if (row) row.Stock += cant; ok(row ? `Listo: entraron ${fmt(cant)} ${r.unidad} de ${row['Nombre producto']} al inventario (demo).` : `Anotado: llegó ${fmt(cant)} ${r.unidad} (demo).`); }, 400); return; }
   const row = DEMO.find(d => d.IDproducto === r.idProducto);
   setTimeout(() => {
     if (acc === 'no'){ if (row && r.estado !== 'Revisar unidad') row.Stock = Math.max(0, row.Stock - r.cantidad); ok(`Anotado: no llegó. Anulé la entrada (demo).`); }
@@ -2367,6 +2441,11 @@ function recDemo(r, acc, cant, ok){
   }, 400);
 }
 function demoRecepciones(){
+  { const s2 = DEMO.filter(d => d.Bodega === 'Salas'), d = n => new Date(Date.now() + n * 864e5).toISOString();
+    PROXIMOS = [{ id:'p1', fecha:d(0), idProducto:s2[1].IDproducto, nombre:s2[1]['Nombre producto'], compra:s2[1]['Nombre producto'], cantPedida:40, cantSug:40, unidadInv:s2[1]['Unidad producto'], unidad:s2[1]['Unidad producto'], proveedor:s2[1].Proveedor, area:'Salas', bodega:'Salas' },
+                { id:'p2', fecha:d(2), idProducto:s2[6].IDproducto, nombre:s2[6]['Nombre producto'], compra:s2[6]['Nombre producto'], cantPedida:500, cantSug:500, unidadInv:s2[6]['Unidad producto'], unidad:s2[6]['Unidad producto'], proveedor:s2[6].Proveedor, area:'Salas', bodega:'Salas' },
+                { id:'p3', fecha:d(2), idProducto:'', nombre:'TELA ITALIA GRIS', compra:'TELA ITALIA GRIS', cantPedida:60, unidad:'MT', proveedor:'Textiles', area:'Salas', bodega:'' },
+                { id:'p4', fecha:d(-1), idProducto:s2[9].IDproducto, nombre:s2[9]['Nombre producto'], compra:s2[9]['Nombre producto'], cantPedida:20, cantSug:20, unidadInv:s2[9]['Unidad producto'], unidad:s2[9]['Unidad producto'], proveedor:s2[9].Proveedor, area:'Salas', bodega:'Salas' }]; }
   const s = DEMO.filter(d => d.Bodega === 'Salas'), a = s[18], b = s[29], c = s[20];
   const hoy = new Date().toISOString();
   [a, b].forEach(x => x.Stock += 12);
