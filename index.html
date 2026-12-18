@@ -299,7 +299,7 @@ header{min-height:var(--hdr);flex:none;display:flex;align-items:center;gap:12px;
 
 <div class="app macro" id="app">
   <header>
-    <div class="logo"><i></i>Bodegas PEIM <small class="ver">v45</small></div>
+    <div class="logo"><i></i>Bodegas PEIM <small class="ver">v46</small></div>
     <div class="seg tabs" id="tabs" role="tablist" aria-label="Bodegas"></div>
     <div class="spacer"></div>
     <div class="seg views" role="group" aria-label="Vista">
@@ -2293,6 +2293,12 @@ document.addEventListener('click', e => {
     b.dataset.txt = b.textContent; b.classList.add('seguro'); b.textContent = `¿Seguro que es ${m ? m.nombre : 'este'}? Toca otra vez`; if (b.dataset.buscar) b.dataset.prod = idProd; return; }
   caja.querySelectorAll('button').forEach(x => x.disabled = true);
   const listo = msg => {
+    if (!/^Listo/.test(String(msg))){   // el servidor no lo guardó: muestro por qué y dejo elegir otra vez
+      caja.querySelectorAll('button').forEach(x => x.disabled = false);
+      const v = /ya fue confirmada|Acción no reconocida/.test(String(msg)) ? 'No se guardó: el Apps Script publicado es una versión anterior. Reemplaza Recepcion.gs (v45) y haz Implementar → Gestionar implementaciones → ✏️ → Nueva versión.' : 'No se guardó: ' + msg;
+      let n = caja.querySelector('.sugerr'); if (!n){ n = document.createElement('small'); n.className = 'sugerr'; n.style.cssText = 'display:block;color:var(--crit);margin-top:4px'; caja.appendChild(n); }
+      n.textContent = v; return;
+    }
     caja.innerHTML = `<small style="color:var(--ok)">✓ ${esc(msg)}</small>`;
     const p = PROXIMOS.find(q => q.id === idCompra);
     if (p && m){ p.idProducto = m.id; p.nombre = m.nombre; p.bodega = m.bodega; p.unidadInv = m.unidad; p.sugeridos = []; }
