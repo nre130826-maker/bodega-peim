@@ -297,7 +297,7 @@ header{min-height:var(--hdr);flex:none;display:flex;align-items:center;gap:12px;
 
 <div class="app macro" id="app">
   <header>
-    <div class="logo"><i></i>Bodegas PEIM <small class="ver">v42</small></div>
+    <div class="logo"><i></i>Bodegas PEIM <small class="ver">v44</small></div>
     <div class="seg tabs" id="tabs" role="tablist" aria-label="Bodegas"></div>
     <div class="spacer"></div>
     <div class="seg views" role="group" aria-label="Vista">
@@ -2324,11 +2324,12 @@ function pollRecepciones(){
   server('recepcionesPendientes', [], j => { try { const r = typeof j === 'string' ? JSON.parse(j) : j; if (!Array.isArray(r)) PROXIMOS = r.proximos || []; recibirRecepciones(Array.isArray(r) ? r : (r.pendientes || [])); } catch (e) { console.error(e); } setTimeout(pollRecepciones, 30000); },
     e => { console.warn(e); setTimeout(pollRecepciones, 60000); });
 }
+function recEnCompras(r, m){ const c = String(r.compra || '').split(' · ')[0]; return m && c && norm(c) !== norm(m.nombre) ? `<small>En compras: ${esc(c)}</small>` : ''; }
 function recPopHTML(r){
   if (r.estado === 'Por llegar'){
     const m = recProd(r), d = diasDe(r.fecha);
     return `<button type="button" class="x" data-rec-cerrar="${esc(r.id)}" aria-label="Cerrar">×</button>` +
-      `<h5>🚚 ${d < 0 ? 'Debía llegar hace ' + (-d) + ' día' + (d === -1 ? '' : 's') : 'Abastecimiento de hoy'}: ¿ya llegó?</h5><b>${esc(m ? m.nombre : r.compra)}</b>` +
+      `<h5>🚚 ${d < 0 ? 'Debía llegar hace ' + (-d) + ' día' + (d === -1 ? '' : 's') : 'Abastecimiento de hoy'}: ¿ya llegó?</h5><b>${esc(m ? m.nombre : r.compra)}</b>${recEnCompras(r, m)}` +
       `<small>Compras lo programó para el ${fechaTxt(new Date(r.fecha))}${r.proveedor ? ' · ' + esc(r.proveedor) : ''}${r.cantCompra ? ' · pedido ' + fmt(r.cantCompra) + ' ' + esc(r.undCompra) : ''}</small>` +
       `<div class="recbtns"><button type="button" class="si" data-rec="${esc(r.id)}" data-acc="si">✓ Sí, ya llegó</button>` +
       `<button type="button" data-rec="${esc(r.id)}" data-acc="espera">Todavía no</button></div>` +
@@ -2337,7 +2338,7 @@ function recPopHTML(r){
   }
   const m = recProd(r), unidad = r.estado === 'Revisar unidad';
   return `<button type="button" class="x" data-rec-cerrar="${esc(r.id)}" aria-label="Cerrar">×</button>` +
-    `<h5>📦 ¿Recibiste esta materia prima?</h5><b>${esc(m ? m.nombre : r.nombre)}</b><div class="q">${recCantTxt(r)}</div>` +
+    `<h5>📦 ¿Recibiste esta materia prima?</h5><b>${esc(m ? m.nombre : r.nombre)}</b>${recEnCompras(r, m)}<div class="q">${recCantTxt(r)}</div>` +
     `<small>Compras la entregó${r.fecha ? ' el ' + fechaTxt(new Date(r.fecha)) : ''}${r.proveedor ? ' · ' + esc(r.proveedor) : ''}</small>` +
     (unidad ? `<small style="color:#7b3fe4">No hice la entrada: escribe cuánto llegó en ${esc(r.unidad)}.</small>` : `<small>Ya la sumé al inventario.</small>`) +
     `<div class="recbtns">${unidad ? '' : `<button type="button" class="si" data-rec="${esc(r.id)}" data-acc="si">✓ Sí, la recibí</button>`}` +
@@ -2421,13 +2422,20 @@ document.addEventListener('click', e => {
 function recTextoLaura(){
   const L = recAqui();
   const otras = (RECEP || []).filter(r => !L.includes(r));
-  if (!L.length) return `No hay recepciones de compras por confirmar en ${esc(current)}.` + (otras.length ? ` En otras bodegas hay ${otras.length}.` : '') +
-    '<br><small>Cuando compras llene "Fecha de entrega compras" y "Cantidad que llega", hago la entrada sola y te pregunto aquí y en el rack.</small>';
+  const hoyP = popsAqui().filter(r => r.estado === 'Por llegar').concat(proxItems().filter(r => proxEsperando(r.idCompra) && claveBodega(r.bodega || '') === claveBodega(current)));
+  const filaP = r => { const m = recProd(r), b = recBay(r), d = diasDe(r.fecha);
+    return `${m ? linkM(m) : '<b>' + esc(r.compra) + '</b>'} · ${d < 0 ? '<b style="color:var(--crit)">debía llegar hace ' + (-d) + ' día' + (d === -1 ? '' : 's') + '</b>' : '<b>hoy</b>'}` +
+      `${r.cantCompra ? ' · pedido ' + fmt(r.cantCompra) + ' ' + esc(r.undCompra) : ''}${r.proveedor ? ' · ' + esc(r.proveedor) : ''}${m ? (b ? '' : ' · <small>sin rack</small>') : ' · <small>no está en PEIM</small>'}` +
+      `<div class="recbtns"><button type="button" class="si" data-rec="${esc(r.id)}" data-acc="si">✓ Sí, ya llegó</button><button type="button" data-rec="${esc(r.id)}" data-acc="espera">Todavía no</button></div>`; };
+  const bloqueP = hoyP.length ? `<div style="margin-top:8px"><b>🚚 Abastecimientos de hoy o atrasados (compras solo puso la fecha): ¿ya llegaron?</b></div>` + lista(hoyP.map(filaP)) : '';
+  if (!L.length) return (hoyP.length ? `No hay recepciones con cantidad por confirmar en ${esc(current)}, pero sí abastecimientos programados:` + bloqueP
+    : `No hay recepciones de compras por confirmar en ${esc(current)}.` + (otras.length ? ` En otras bodegas hay ${otras.length}.` : '') +
+    '<br><small>Cuando compras llene "Fecha de entrega compras" (y si la sabe, la "Cantidad que llega"), te pregunto aquí y en el rack.</small>');
   const fila = r => { const m = recProd(r), b = recBay(r);
     if (r.estado === 'Sin cruce') return `<b>${esc(r.compra)}</b>: ${fmt(r.cantCompra)} ${esc(r.undCompra)} · <span style="color:var(--crit)">no sé a qué producto de PEIM corresponde</span>, no hice la entrada. Agrégalo en "Equivalencias compras".`;
     return `${m ? linkM(m) : '<b>' + esc(r.nombre) + '</b>'} <b>${recCantTxt(r)}</b>${r.proveedor ? ' · ' + esc(r.proveedor) : ''}${b ? '' : ' · <small>sin rack</small>'}` +
       `<div class="recbtns">${r.estado === 'Revisar unidad' ? '' : `<button type="button" class="si" data-rec="${esc(r.id)}" data-acc="si">✓ Sí, la recibí</button>`}<button type="button" data-rec="${esc(r.id)}" data-acc="otra">${r.estado === 'Revisar unidad' ? 'Escribir cantidad' : 'Llegó otra cantidad'}</button><button type="button" class="no" data-rec="${esc(r.id)}" data-acc="no">No llegó</button></div>`; };
-  return `Compras marcó como entregado y <b>ya lo sumé al inventario</b> de ${esc(current)}. ¿Lo recibiste?` + lista(L.map(fila)) +
+  return `Compras marcó como entregado y <b>ya lo sumé al inventario</b> de ${esc(current)}. ¿Lo recibiste?` + lista(L.map(fila)) + bloqueP +
     (otras.length ? `<small>Otras bodegas tienen ${otras.length} por confirmar.</small>` : '');
 }
 // DEMO: dos entregas de compras en Salas para ver cómo funciona
