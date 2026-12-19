@@ -299,7 +299,7 @@ header{min-height:var(--hdr);flex:none;display:flex;align-items:center;gap:12px;
 
 <div class="app macro" id="app">
   <header>
-    <div class="logo"><i></i>Bodegas PEIM <small class="ver">v47</small></div>
+    <div class="logo"><i></i>Bodegas PEIM <small class="ver">v48</small></div>
     <div class="seg tabs" id="tabs" role="tablist" aria-label="Bodegas"></div>
     <div class="spacer"></div>
     <div class="seg views" role="group" aria-label="Vista">
@@ -1134,7 +1134,8 @@ const AYUDA = {
     tips: ['Cada bodega tiene su propio equipo con los mismos nombres: lo que te digo es solo de la bodega en la que estás.',
            'El equipo: Laura (compras), Andrés (movimientos), Sofía (datos y documentos), Miguel (conteos) y Pedro (producción).'] },
   laura: { quien: 'Soy la de compras. Te digo qué pedir, a quién, y reviso lo que pide el área de compras contra el inventario.',
-    ops: [['Próximos abastecimientos', 'Lo que compras ya programó con fecha de entrega (aunque todavía no tenga la cantidad), agrupado por día.'],
+    ops: [['Informe del día (PDF)', 'Un PDF con los abastecimientos de un día: lo programado, lo que llegó, lo que no llegó y lo atrasado, con firmas.'],
+          ['Próximos abastecimientos', 'Lo que compras ya programó con fecha de entrega (aunque todavía no tenga la cantidad), agrupado por día.'],
           ['Recepciones por confirmar', 'Lo que compras marcó como entregado (fecha y cantidad que llega): ya entró al inventario y me dices si de verdad lo recibiste.'],
           ['¿Qué ha entrado?', 'Las últimas entradas de mercancía, con su documento.'],
           ['Cruce de hoy', 'Lo que había que pedir hoy frente a lo que compras ya pidió.'],
@@ -1710,6 +1711,7 @@ GUION.laura.saludo = function(){
 GUION.laura.opciones = {
   'Recepciones por confirmar'(){ return recTextoLaura(); },
   'Próximos abastecimientos'(){ return proxTextoLaura(); },
+  'Informe del día (PDF)'(){ return informeFormulario(); },
   'Auditoría de compras'(reply){
     server('auditoriaCompras', [current], j => {
       const r = typeof j === 'string' ? JSON.parse(j) : j;
@@ -2257,6 +2259,7 @@ function demoProduccion(){
    ===================================================================== */
 var RECEP = [];                       // recepciones esperando respuesta de bodega
 var PROXIMOS = [];                    // compras con fecha de entrega pero sin cantidad todavía: abastecimientos que vienen
+var RECIENTES = [];                   // lo que bodega ya respondió (recibido / no llegó) en los últimos 30 días: para el informe del día
 // a qué bodega va: la del producto en PEIM o, si no cruza, el "Área solicitante" de compras
 function proxBodega(p){
   const m = p.idProducto ? prodPorId(p.idProducto) : null; if (m) return m.bodega;
@@ -2327,6 +2330,102 @@ function proxTextoLaura(){
   if (atr) t += `<small>${atr} con la fecha ya pasada y sin "Cantidad que llega": pregúntale a compras si ya llegaron.</small>`;
   return t;
 }
+/* ---------- INFORME DEL DÍA (PDF): abastecimientos programados, recibidos, no llegaron y atrasados ---------- */
+const diaClave = v => { const d = new Date(v); if (isNaN(d)) return ''; return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+function informeFormulario(){
+  const hoy = diaClave(new Date());
+  return `<b>📄 Informe de abastecimientos</b><br><small>Elige el día y la bodega. Sale en PDF, listo para imprimir o enviar.</small>` +
+    `<div class="recotra inf" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"><input type="date" data-inf-fecha value="${hoy}" max="2100-12-31" style="flex:1 1 130px">` +
+    `<select data-inf-bod style="flex:1 1 130px"><option value="${esc(current)}">${esc(current)}</option><option value="*">Todas las bodegas</option>${BODEGAS.filter(b => b !== current).map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('')}</select></div>` +
+    `<div class="recbtns"><button type="button" class="si" data-informe="1">📄 Generar PDF</button></div>`;
+}
+function informeDatos(dia, bod){
+  const hoy = diaClave(new Date()), deBod = b => bod === '*' || claveBodega(b || '') === claveBodega(bod);
+  const filas = [];
+  (PROXIMOS || []).forEach(p => {
+    const k = diaClave(p.fecha), b = proxBodega(p); if (!deBod(b)) return;
+    if (k === dia) filas.push({ t:'prog', p, b, estado: dia < hoy ? 'No confirmado' : 'Pendiente' });
+    else if (k < dia && dia === hoy) filas.push({ t:'atr', p, b, estado:'Atrasado ' + Math.round((new Date(dia) - new Date(k)) / 864e5) + ' d' });
+  });
+  (RECIENTES || []).forEach(x => {
+    const b = (x.idProducto && prodPorId(x.idProducto) || {}).bodega || x.bodega; if (!deBod(b)) return;
+    if (diaClave(x.fechaConf) === dia || (!x.fechaConf && diaClave(x.fecha) === dia)) filas.push({ t:'rec', x, b, estado: x.estado });
+  });
+  return filas;
+}
+let pdfP = null;
+function cargarPDF(){
+  return pdfP = pdfP || new Promise((ok, ko) => {
+    if (window.jspdf && window.jspdf.jsPDF && window.jspdf.jsPDF.API.autoTable) return ok();
+    const cargar = (src, sig) => { const s = document.createElement('script'); s.src = src; s.onload = sig; s.onerror = () => { pdfP = null; ko(new Error('no pude cargar el generador de PDF (revisa el internet)')); }; document.head.appendChild(s); };
+    cargar('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', () => cargar('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js', ok));
+  });
+}
+async function generarInformePDF(dia, bod, aviso){
+  await cargarPDF();
+  const filas = informeDatos(dia, bod), { jsPDF } = window.jspdf, doc = new jsPDF({ orientation:'landscape', unit:'mm', format:'letter' });
+  const W = doc.internal.pageSize.getWidth(), fDia = new Date(dia + 'T12:00:00'), nomBod = bod === '*' ? 'Todas las bodegas' : bod;
+  const tituloFecha = fDia.toLocaleDateString('es-CO', { weekday:'long', day:'numeric', month:'long', year:'numeric' });
+  const prod = r => r.t === 'rec' ? ((r.x.idProducto && prodPorId(r.x.idProducto)) || null) : ((r.p.idProducto && prodPorId(r.p.idProducto)) || null);
+  const n = v => v === '' || v == null || isNaN(v) ? '' : fmt(+v);
+  const rack = m => m ? ((bays.find(b => b.m && b.m.id === m.id) || {}).code || m.zona || '') : '';
+  const enCompras = (c, m) => { const x = String(c || '').split(' · ')[0]; return m && x && norm(x) !== norm(m.nombre) ? x : ''; };
+  const fila = r => {
+    const m = prod(r);
+    if (r.t === 'rec') { const x = r.x;
+      return [m ? m.nombre : (x.nombre || x.compra), enCompras(x.compra, m), r.b || '', rack(m), x.proveedor || '', (n(x.cantCompra) ? n(x.cantCompra) + ' ' + (x.undCompra || '') : ''),
+              /no ?lleg/i.test(x.estado) ? '0' : n(x.cantidad) + ' ' + (x.unidad || ''), x.estado, x.fechaConf ? new Date(x.fechaConf).toLocaleTimeString('es-CO', { hour:'2-digit', minute:'2-digit' }) : ''];
+    }
+    const p = r.p, llega = p.cantLlega ? n(p.cantLlega) + ' ' + p.unidad : (p.cantPedida ? n(p.cantPedida) + ' ' + p.unidad + ' (pedido)' : '');
+    return [m ? m.nombre : (p.nombre || p.compra), enCompras(p.compra, m), r.b || '', rack(m), p.proveedor || '', llega, '', r.estado,
+            r.t === 'atr' ? 'Era para el ' + fechaTxt(new Date(p.fecha)) : ''];
+  };
+  const rec = filas.filter(r => r.t === 'rec'), ok = rec.filter(r => !/no ?lleg/i.test(r.estado)), no = rec.filter(r => /no ?lleg/i.test(r.estado));
+  const prog = filas.filter(r => r.t === 'prog'), atr = filas.filter(r => r.t === 'atr');
+  // encabezado
+  doc.setFillColor(15, 157, 88); doc.rect(0, 0, W, 22, 'F'); doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
+  doc.text('Informe de abastecimientos', 12, 10); doc.setFontSize(10); doc.setFont('helvetica', 'normal');
+  doc.text(tituloFecha.charAt(0).toUpperCase() + tituloFecha.slice(1) + '  ·  ' + nomBod, 12, 17);
+  doc.text('PEIM · Laura (Compras)', W - 12, 10, { align:'right' }); doc.text('Generado: ' + new Date().toLocaleString('es-CO', { dateStyle:'short', timeStyle:'short' }), W - 12, 17, { align:'right' });
+  // resumen
+  const res = [['Recibidos', ok.length, [15, 157, 88]], ['Programados sin confirmar', prog.length, [26, 115, 232]], ['No llegaron', no.length, [217, 48, 37]], ['Atrasados de días anteriores', atr.length, [199, 125, 0]]];
+  let x = 12; const bw = (W - 24 - 18) / 4;
+  res.forEach(([t, v, c]) => { doc.setDrawColor(...c); doc.setLineWidth(.6); doc.roundedRect(x, 27, bw, 15, 2, 2); doc.setTextColor(...c); doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text(String(v), x + 4, 37);
+    doc.setFontSize(9); doc.setFont('helvetica', 'normal'); doc.setTextColor(60); doc.text(t, x + 14, 36.5); x += bw + 6; });
+  let y = 50;
+  const head = [['Materia prima (PEIM)', 'Nombre en compras', 'Bodega', 'Rack', 'Proveedor', 'Compras dijo', 'Recibido', 'Estado', 'Nota']];
+  const tabla = (titulo, L, color) => {
+    if (y > doc.internal.pageSize.getHeight() - 40) { doc.addPage(); y = 15; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...color); doc.text(titulo + ' (' + L.length + ')', 12, y); y += 2;
+    if (!L.length) { doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(120); doc.text('Ninguno.', 12, y + 5); y += 12; return; }
+    doc.autoTable({ startY:y, head, body:L.map(fila), theme:'grid', margin:{ left:12, right:12 }, styles:{ fontSize:8, cellPadding:1.6, valign:'middle' },
+      headStyles:{ fillColor:color, textColor:255, fontStyle:'bold' }, alternateRowStyles:{ fillColor:[246, 248, 250] },
+      columnStyles:{ 0:{ cellWidth:52, fontStyle:'bold' }, 1:{ cellWidth:38 }, 3:{ cellWidth:14 }, 6:{ cellWidth:22 }, 7:{ cellWidth:26 } } });
+    y = doc.lastAutoTable.finalY + 9;
+  };
+  tabla('Recibidos', ok, [15, 157, 88]);
+  tabla(dia < diaClave(new Date()) ? 'Programados que nadie confirmó' : 'Programados para el día, por confirmar', prog, [26, 115, 232]);
+  if (no.length) tabla('No llegaron', no, [217, 48, 37]);
+  if (atr.length) tabla('Atrasados de días anteriores (siguen sin llegar)', atr, [199, 125, 0]);
+  // firmas
+  if (y > doc.internal.pageSize.getHeight() - 30) { doc.addPage(); y = 25; } else y += 8;
+  doc.setDrawColor(120); doc.setLineWidth(.3); doc.setTextColor(80); doc.setFontSize(9); doc.setFont('helvetica', 'normal');
+  [['Recibió (bodega)', 12], ['Revisó (compras)', W / 2 + 6]].forEach(([t, x0]) => { doc.line(x0, y + 10, x0 + W / 2 - 24, y + 10); doc.text(t + ' · nombre y firma', x0, y + 15); });
+  const pags = doc.getNumberOfPages();
+  for (let i = 1; i <= pags; i++) { doc.setPage(i); doc.setFontSize(8); doc.setTextColor(140); doc.text('Página ' + i + ' de ' + pags, W - 12, doc.internal.pageSize.getHeight() - 6, { align:'right' }); }
+  const archivo = 'Abastecimientos ' + dia + ' ' + nomBod.replace(/[^\wáéíóúñ ]/gi, '') + '.pdf';
+  let url = ''; try { url = doc.output('bloburl'); } catch (e) {}
+  try { doc.save(archivo); } catch (e) {}
+  aviso(`Listo: <b>${esc(archivo)}</b> · ${ok.length} recibido${ok.length === 1 ? '' : 's'}, ${prog.length} por confirmar, ${no.length} no llegaron, ${atr.length} atrasado${atr.length === 1 ? '' : 's'}.` +
+    (url ? `<br><a href="${url}" target="_blank" rel="noopener">Abrir el PDF</a> <small>(si no se descargó solo)</small>` : ''));
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('button[data-informe]'); if (!b) return;
+  const caja = b.closest('.bub') || document, dia = (caja.querySelector('[data-inf-fecha]') || {}).value || diaClave(new Date()), bod = (caja.querySelector('[data-inf-bod]') || {}).value || current;
+  b.disabled = true; b.textContent = 'Generando…';
+  generarInformePDF(dia, bod, t => say(t)).catch(err => say('<b style="color:var(--crit)">No pude generar el PDF:</b> ' + esc(err.message || err)))
+    .finally(() => { b.disabled = false; b.textContent = '📄 Generar PDF'; });
+});
 const recVistas = new Set(); let recAbierta = null; const recCerradas = new Set(), recEls = new Map();
 const recProd = r => r.idProducto ? prodPorId(r.idProducto) : null;
 const recBodega = r => { const m = recProd(r); return m ? m.bodega : r.bodega; };
@@ -2370,7 +2469,7 @@ function recibirRecepciones(lista){
     (b ? `. ¿Las recibiste? Te dejé el aviso en el rack ${b.code}.` : '. ¿La recibiste? Ábreme y te muestro.'), 12);
 }
 function pollRecepciones(){
-  server('recepcionesPendientes', [], j => { try { const r = typeof j === 'string' ? JSON.parse(j) : j; if (!Array.isArray(r)) PROXIMOS = r.proximos || []; recibirRecepciones(Array.isArray(r) ? r : (r.pendientes || [])); } catch (e) { console.error(e); } setTimeout(pollRecepciones, 30000); },
+  server('recepcionesPendientes', [], j => { try { const r = typeof j === 'string' ? JSON.parse(j) : j; if (!Array.isArray(r)){ PROXIMOS = r.proximos || []; if (r.recientes) RECIENTES = r.recientes; } recibirRecepciones(Array.isArray(r) ? r : (r.pendientes || [])); } catch (e) { console.error(e); } setTimeout(pollRecepciones, 30000); },
     e => { console.warn(e); setTimeout(pollRecepciones, 60000); });
 }
 function recEnCompras(r, m){ const c = String(r.compra || '').split(' · ')[0]; return m && c && norm(c) !== norm(m.nombre) ? `<small>En compras: ${esc(c)}</small>` : ''; }
@@ -2429,6 +2528,9 @@ function updateRecPops(cam, w, h){
 function recConfirmar(id, acc, cant, alTerminar){
   const r = recItem(id); if (!r) return;
   const ok = msg => {
+    if (/^Listo|^Anotado/.test(String(msg))){ const ahora = new Date().toISOString(), q = acc === 'no' ? 0 : (cant != null && cant !== '' ? +cant : r.cantidad);
+      RECIENTES = RECIENTES.filter(x => x.id !== (r.idCompra || id)).concat([{ id:r.idCompra || id, fecha:r.fecha || ahora, fechaConf:ahora, idProducto:r.idProducto, nombre:(recProd(r) || {}).nombre || r.nombre || r.compra,
+        cantidad:q, unidad:r.unidad, bodega:recBodega(r) || r.bodega, estado:acc === 'no' ? 'No llegó' : (recProd(r) ? 'Recibida' : 'Recibida sin inventario'), compra:r.compra, cantCompra:r.cantCompra, undCompra:r.undCompra, proveedor:r.proveedor, confirmo:'Bodega' }]); }
     RECEP = RECEP.filter(x => x.id !== id); if (r.estado === 'Por llegar') PROXIMOS = PROXIMOS.filter(p => p.id !== r.idCompra); const el = recEls.get(id); if (el){ el.pop.remove(); el.pin.remove(); recEls.delete(id); }
     if (recAbierta === id) recAbierta = null; refreshAgentBadges();
     const laura = AGENTES.find(a => a.id === 'laura'); if (laura && laura.rb){ avisoPrioridad = Date.now() + 6000; avisoAgente(laura, msg, 6); }
@@ -2509,6 +2611,8 @@ function demoRecepciones(){
                 { id:'p4', fecha:d(-1), idProducto:s2[9].IDproducto, nombre:s2[9]['Nombre producto'], compra:s2[9]['Nombre producto'], cantPedida:20, cantSug:20, unidadInv:s2[9]['Unidad producto'], unidad:s2[9]['Unidad producto'], proveedor:s2[9].Proveedor, area:'Salas', bodega:'Salas' }]; }
   const s = DEMO.filter(d => d.Bodega === 'Salas'), a = s[18], b = s[29], c = s[20];
   const hoy = new Date().toISOString();
+  RECIENTES = [{ id:'r1', fecha:hoy, fechaConf:hoy, idProducto:s[3].IDproducto, nombre:s[3]['Nombre producto'], cantidad:30, unidad:s[3]['Unidad producto'], bodega:'Salas', estado:'Recibida', compra:s[3]['Nombre producto'], cantCompra:30, undCompra:s[3]['Unidad producto'], proveedor:s[3].Proveedor, confirmo:'Bodega' },
+               { id:'r2', fecha:hoy, fechaConf:hoy, idProducto:s[5].IDproducto, nombre:s[5]['Nombre producto'], cantidad:0, unidad:s[5]['Unidad producto'], bodega:'Salas', estado:'No llegó', compra:'GRAPA 80-10 CAJA', cantCompra:10, undCompra:'Caja', proveedor:s[5].Proveedor, confirmo:'Bodega' }];
   [a, b].forEach(x => x.Stock += 12);
   recibirRecepciones([
     { id:'demo1', fecha:hoy, idProducto:a.IDproducto, nombre:a['Nombre producto'], cantidad:12, unidad:a['Unidad producto'], bodega:'Salas', estado:'Por confirmar', compra:a['Nombre producto'], cantCompra:12, undCompra:a['Unidad producto'], proveedor:a.Proveedor },
